@@ -15,11 +15,17 @@ try:
 except ImportError:
     sys.path.insert(0, str(_REPO_ROOT / "src"))
 
-from examples import birefringence_pipeline, three_basis_tomography, two_basis_tomography
+from examples import (
+    birefringence_pipeline,
+    qrng_entropy,
+    three_basis_tomography,
+    two_basis_tomography,
+)
 from quantum_measurements.models import BasisProbability
 from quantum_measurements.plotting import (
     BasisPlotSpec,
     format_wrapped_angle_tick,
+    plot_entropy_vs_bits,
     plot_multi_basis,
     plot_single_basis,
     wrap_angles_180,
@@ -174,6 +180,43 @@ class TestPlotting(unittest.TestCase):
                 self.assertEqual(fake_pyplot.show.call_count, 3)
                 # Verify three_basis_tomography plotted all 3 bases (H/V, D/A, R/L)
                 self.assertEqual(fake_pyplot.subplots.call_args_list[-1].args, (1, 3))
+
+    def test_plot_entropy_vs_bits_and_qrng_example(self) -> None:
+        with self.assertRaises(ValueError):
+            plot_entropy_vs_bits([], [])
+        with self.assertRaises(ValueError):
+            plot_entropy_vs_bits([1, 2], [1.0])
+        with self.assertRaises(ValueError):
+            plot_entropy_vs_bits([1, 2], [1.0, 2.0], [1.0])
+
+        modules, fake_pyplot, mock_fig = _build_fake_matplotlib()
+        with patch.dict(sys.modules, modules):
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                out_plot = tmp_path / "entropy.png"
+                fig, ax = plot_entropy_vs_bits(
+                    [1, 2, 3],
+                    [0.99, 1.99, 2.98],
+                    [1.0, 2.0, 3.0],
+                    save_path=out_plot,
+                    show=True,
+                )
+                self.assertIs(fig, mock_fig)
+                self.assertEqual(ax.plot.call_count, 2)
+                mock_fig.savefig.assert_called_once_with(out_plot)
+                fake_pyplot.show.assert_called_once()
+
+                fake_pyplot.show.reset_mock()
+                ax.plot.reset_mock()
+                plot_entropy_vs_bits([1, 2], [0.99, 1.99], show=False)
+                fake_pyplot.show.assert_not_called()
+
+                qrng_entropy.run(
+                    summary_path=tmp_path / "summary.csv",
+                    show_plot=True,
+                    quiet=True,
+                )
+                fake_pyplot.show.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -217,3 +217,69 @@ def plot_multi_basis(
     if show:
         plt.show()
     return fig, axes_list
+
+
+def plot_entropy_vs_bits(
+    bit_counts: Sequence[int | float],
+    experimental_entropies: Sequence[float],
+    theoretical_entropies: Sequence[float] | None = None,
+    *,
+    title: str = "Shannon Entropy vs. Bit Width M",
+    xlabel: str = "Number of bits M",
+    ylabel: str = "Shannon entropy H [bits]",
+    experimental_label: str = "Experimental QRNG",
+    theoretical_label: str = "Theoretical ideal TRNG (H = M)",
+    save_path: str | Path | None = None,
+    show: bool = True,
+) -> tuple[Any, Any]:
+    """Plot experimental (and optional theoretical) Shannon entropy vs. bit width ``M``."""
+    if not bit_counts:
+        raise ValueError("bit_counts cannot be empty")
+    if len(experimental_entropies) != len(bit_counts):
+        raise ValueError(
+            f"experimental_entropies length ({len(experimental_entropies)}) "
+            f"must match bit_counts ({len(bit_counts)})"
+        )
+    if theoretical_entropies is not None and len(theoretical_entropies) != len(bit_counts):
+        raise ValueError(
+            f"theoretical_entropies length ({len(theoretical_entropies)}) "
+            f"must match bit_counts ({len(bit_counts)})"
+        )
+
+    plt, MultipleLocator, _ = _require_matplotlib()
+
+    fig, ax = plt.subplots(layout="constrained")
+    x_vals = list(bit_counts)
+    ax.plot(
+        x_vals,
+        list(experimental_entropies),
+        "o-",
+        markersize=5,
+        linewidth=1.2,
+        label=experimental_label,
+    )
+    if theoretical_entropies is not None:
+        ax.plot(
+            x_vals,
+            list(theoretical_entropies),
+            "s--",
+            markersize=4,
+            linewidth=1.2,
+            label=theoretical_label,
+        )
+
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.grid(True, linestyle="--", alpha=0.6)
+    if len(x_vals) <= 16:
+        ax.xaxis.set_major_locator(MultipleLocator(1))
+    ax.legend()
+
+    if save_path is not None:
+        out_path = Path(save_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out_path)
+    if show:
+        plt.show()
+    return fig, ax

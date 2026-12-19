@@ -11,15 +11,21 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from quantum_measurements.io import (
+    EntropySummaryRow,
     read_bloch_csv,
+    read_entropy_summary_csv,
     read_powers_csv,
     read_probabilities_csv,
+    read_qrng_samples_csv,
     read_voltage_csv,
     write_bloch_csv,
+    write_entropy_summary_csv,
     write_powers_csv,
     write_probabilities_csv,
+    write_symbol_probabilities_csv,
 )
 from quantum_measurements.models import BasisProbability, UncertainValue
+from quantum_measurements.qrng import analyze_qrng_samples
 
 
 class TestIO(unittest.TestCase):
@@ -135,6 +141,74 @@ class TestIO(unittest.TestCase):
             ds = read_voltage_csv(path)
             self.assertEqual(ds.angles, [0])
             self.assertEqual(ds.channels, {"or": [134.7], "ex": [4.9]})
+
+    def test_qrng_samples_and_entropy_csv_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            trailing_comma = tmp_path / "samples.csv"
+            trailing_comma.write_text("1,0,3,2,", encoding="utf-8")
+            self.assertEqual(read_qrng_samples_csv(trailing_comma), [1, 0, 3, 2])
+
+            bom_multiline_hdr = tmp_path / "samples_hdr.csv"
+            bom_multiline_hdr.write_text("value\n0, 1,\n\n2, 3,\n", encoding="utf-8-sig")
+            self.assertEqual(read_qrng_samples_csv(bom_multiline_hdr), [0, 1, 2, 3])
+
+            empty = tmp_path / "empty_qrng.csv"
+            empty.write_text(" , , \n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                read_qrng_samples_csv(empty)
+
+            header_only = tmp_path / "hdr_only.csv"
+            header_only.write_text("value,\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                read_qrng_samples_csv(header_only)
+
+            bad_token = tmp_path / "bad_qrng.csv"
+            bad_token.write_text("0,1,abc,", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                read_qrng_samples_csv(bad_token)
+
+            probs_plain = tmp_path / "probs_plain.csv"
+            probs_bin = tmp_path / "probs_bin.csv"
+            probs_map = {0: 0.25, 1: 0.5, 2: 0.0, 3: 0.25}
+            write_symbol_probabilities_csv(probs_plain, probs_map)
+            self.assertEqual(
+                probs_plain.read_text(encoding="utf-8").splitlines(),
+                ["symbol,probability", "0,0.25", "1,0.5", "2,0.0", "3,0.25"],
+            )
+            write_symbol_probabilities_csv(probs_bin, probs_map, include_binary=True)
+            self.assertEqual(
+                probs_bin.read_text(encoding="utf-8").splitlines(),
+                [
+                    "symbol,binary,padded_binary,bit_length,probability",
+                    "0,0,00,1,0.25",
+                    "1,1,01,1,0.5",
+                    "2,10,10,2,0.0",
+                    "3,11,11,2,0.25",
+                ],
+            )
+            with self.assertRaises(ValueError):
+                write_symbol_probabilities_csv(probs_bin, {-1: 1.0}, include_binary=True)
+
+            analysis = analyze_qrng_samples([0, 1, 2, 3], num_symbols=4)
+            summary_csv = tmp_path / "summary.csv"
+            write_entropy_summary_csv(summary_csv, [("run1", analysis)])
+            self.assertNotIn(b"\r\n", summary_csv.read_bytes())
+            self.assertEqual(
+                read_entropy_summary_csv(summary_csv),
+                [
+                    EntropySummaryRow(
+                        label="run1",
+                        bit_width=2,
+                        num_symbols=4,
+                        sample_count=4,
+                        experimental_entropy=2.0,
+                        theoretical_entropy=2.0,
+                        entropy_deficit=0.0,
+                    )
+                ],
+            )
 
 
 if __name__ == "__main__":

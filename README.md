@@ -8,8 +8,9 @@ A zero-dependency Python library for calibrating optical detector voltages, prop
 - **Detector calibration** (`DetectorCalibration`, `ExponentialTerm`, `calibrate_single_exp`, `calibrate_double_exp`, `subtract_background`) supporting single-exponential and double-exponential curves, channel efficiency correction factors, and minimum-background subtraction.
 - **Basis probabilities** (`calculate_probabilities`, `combine_reference_power`) supporting both simultaneous orthogonal detector pairs (`complementary`) and single-detector normalization against a reference total power (`ref`).
 - **Bloch / Stokes components** (`bloch_component`, `bloch_parameters`) for `D/A` (`p1`), `R/L` (`p2`), and `H/V` (`p3`) measurement bases.
-- **Standardized CSV I/O** (`read_voltage_csv`, `write_powers_csv`, `read_powers_csv`, `write_probabilities_csv`, `read_probabilities_csv`, `write_bloch_csv`, `read_bloch_csv`) using UTF-8 encoding and Unix `\n` line endings.
-- **Optional Matplotlib plotting** (`BasisPlotSpec`, `plot_single_basis`, `plot_multi_basis`, `wrap_angles_180`) with lazy imports so all numerical and I/O modules work without `matplotlib` installed.
+- **QRNG & Shannon entropy analysis** (`symbol_probabilities`, `self_information`, `shannon_entropy`, `theoretical_shannon_entropy`, `analyze_qrng_samples`, `required_bits`, `binary_representations`) for discrete random symbol distributions, ideal uniform-source comparisons, and binary encoding widths.
+- **Standardized CSV I/O** (`read_voltage_csv`, `write_powers_csv`, `read_powers_csv`, `write_probabilities_csv`, `read_probabilities_csv`, `write_bloch_csv`, `read_bloch_csv`, `read_qrng_samples_csv`, `write_symbol_probabilities_csv`, `write_entropy_summary_csv`, `read_entropy_summary_csv`) using UTF-8 encoding (BOM-tolerant on read) and Unix `\n` line endings.
+- **Optional Matplotlib plotting** (`BasisPlotSpec`, `plot_single_basis`, `plot_multi_basis`, `plot_entropy_vs_bits`, `wrap_angles_180`, `format_wrapped_angle_tick`) with lazy imports so all numerical and I/O modules work without `matplotlib` installed.
 - **Typed package**: ships with a PEP 561 `py.typed` marker and requires only the Python 3.10+ standard library.
 
 ## Installation
@@ -50,16 +51,19 @@ pip install -e ".[plot]"
 │       ├── calibration.py          # Exponential calibration & background subtraction
 │       ├── probability.py          # Orthogonal-pair & reference-power probabilities
 │       ├── bloch.py                # Bloch / Stokes vector components
+│       ├── qrng.py                 # QRNG distributions, Shannon entropy & binary encoding
 │       ├── io.py                   # CSV readers and writers
 │       └── plotting.py             # Optional Matplotlib plotting helpers
 ├── examples/
 │   ├── data/
 │   │   ├── birefringence_voltages.csv        # Sample 1-basis (or, ex) birefringence voltages
 │   │   ├── two_basis_hv_da_voltages.csv      # Sample 2-basis (H/V, D/A) voltages
-│   │   └── three_basis_hv_da_rl_voltages.csv # Sample 3-basis (H/V, D/A, R/L) voltages
+│   │   ├── three_basis_hv_da_rl_voltages.csv # Sample 3-basis (H/V, D/A, R/L) voltages
+│   │   └── qrng/                             # 14 EasyQuantis QRNG sample CSV files (Parts I–III)
 │   ├── two_basis_tomography.py               # 2-basis calibration, probabilities & Bloch CLI
 │   ├── three_basis_tomography.py             # 3-basis calibration & reference-power CLI
-│   └── birefringence_pipeline.py             # Single-basis birefringent beam pipeline CLI
+│   ├── birefringence_pipeline.py             # Single-basis birefringent beam pipeline CLI
+│   └── qrng_entropy.py                       # QRNG Shannon entropy & H(M) plotting CLI
 └── tests/                          # unittest unit, regression, CSV & packaging tests
 ```
 
@@ -121,6 +125,20 @@ write_bloch_csv(
 )
 ```
 
+### QRNG & Shannon Entropy Quickstart
+
+```python
+from quantum_measurements import analyze_qrng_samples, read_qrng_samples_csv
+
+samples = read_qrng_samples_csv("examples/data/qrng/bits_m8_n1024.csv")
+analysis = analyze_qrng_samples(samples, num_symbols=256)
+print(
+    f"H_exp={analysis.experimental_entropy:.4f} bits, "
+    f"H_theor={analysis.theoretical_entropy:.4f} bits, "
+    f"bit_width={analysis.bit_width}"
+)
+```
+
 ## Examples & CLI Usage
 
 All scripts under `examples/` include an `argparse` CLI and work both after `pip install` and directly from a cloned repository:
@@ -135,6 +153,9 @@ python3 examples/three_basis_tomography.py --probabilities probabilities.csv --b
 
 # Single-basis birefringent beam pipeline on examples/data/birefringence_voltages.csv
 python3 examples/birefringence_pipeline.py --power power.csv --probability probability.csv
+
+# QRNG Shannon entropy analysis on examples/data/qrng/*.csv
+python3 examples/qrng_entropy.py --summary qrng_entropy_summary.csv --probabilities-dir qrng_probs
 ```
 
 Pass `--plot` to any example script (when `matplotlib` is installed) to display the resulting probability curves.

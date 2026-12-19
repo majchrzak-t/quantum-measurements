@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quantum-measurements"
-version = "0.1.0"
+version = "0.2.0"
 description = "Library for calibrating optical power, computing basis probabilities, and extracting Bloch parameters from quantum optics experimental data."
 readme = "README.md"
 license = { file = "LICENSE" }

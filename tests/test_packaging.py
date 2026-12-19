@@ -13,7 +13,7 @@ except ImportError:
 
 class TestPackaging(unittest.TestCase):
     def test_version_and_py_typed_marker(self) -> None:
-        self.assertEqual(qm.__version__, "0.1.0")
+        self.assertEqual(qm.__version__, "0.2.0")
         pkg_dir = Path(qm.__file__).resolve().parent
         self.assertTrue((pkg_dir / "py.typed").is_file())
 

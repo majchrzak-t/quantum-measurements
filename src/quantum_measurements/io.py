@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import csv
 from dataclasses import dataclass
 from pathlib import Path
 
 from .models import BasisProbability, UncertainValue
+from .qrng import QRNGAnalysis, binary_representations
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,3 +282,160 @@ def read_bloch_csv(
 ) -> tuple[list[int | float], dict[str, list[UncertainValue]]]:
     """Read Bloch / Stokes components and uncertainties from a CSV file."""
     return _read_uncertain_series_csv(path, components)
+
+
+@dataclass(frozen=True, slots=True)
+class EntropySummaryRow:
+    """One dataset row in a QRNG entropy comparison CSV table."""
+
+    label: str
+    bit_width: int
+    num_symbols: int
+    sample_count: int
+    experimental_entropy: float
+    theoretical_entropy: float
+    entropy_deficit: float
+
+
+def _parse_int_strict(token: str) -> int:
+    text = token.strip()
+    digits = text[1:] if text.startswith(("+", "-")) else text
+    if not digits or not digits.isdigit():
+        raise ValueError(f"Expected integer sample token, got {token!r}")
+    return int(text)
+
+
+def read_qrng_samples_csv(path: str | Path) -> list[int]:
+    """Read comma-separated QRNG integer samples (supports trailing commas and BOM).
+
+    Handles single-line EasyQuantis exports, multi-line CSV files, trailing
+    commas, blank lines, and an optional leading non-numeric header cell.
+    """
+    with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
+        tokens = [
+            cell.strip()
+            for row in csv.reader(handle)
+            for cell in row
+            if cell.strip()
+        ]
+    if not tokens:
+        raise ValueError(f"QRNG sample CSV file is empty: {path}")
+
+    start_idx = 0
+    try:
+        _parse_int_strict(tokens[0])
+    except ValueError:
+        if len(tokens) == 1:
+            raise ValueError(f"No integer samples found in {path}")
+        start_idx = 1
+
+    samples = [_parse_int_strict(token) for token in tokens[start_idx:]]
+    if not samples:
+        raise ValueError(f"No integer samples found in {path}")
+    return samples
+
+
+def write_symbol_probabilities_csv(
+    path: str | Path,
+    probabilities: Mapping[int, float],
+    *,
+    include_binary: bool = False,
+) -> None:
+    """Write discrete symbol probabilities (and optional binary forms) to CSV."""
+    if not probabilities:
+        raise ValueError("probabilities cannot be empty")
+
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        if not include_binary:
+            writer.writerow(["symbol", "probability"])
+            for sym, prob in probabilities.items():
+                writer.writerow([sym, prob])
+            return
+
+        if any(sym < 0 for sym in probabilities):
+            raise ValueError("Binary representations require non-negative integer symbols")
+        max_sym = max(probabilities)
+        reps = {item.value: item for item in binary_representations(max_sym + 1)}
+        writer.writerow(["symbol", "binary", "padded_binary", "bit_length", "probability"])
+        for sym, prob in probabilities.items():
+            rep = reps[sym]
+            writer.writerow([sym, rep.binary, rep.padded_binary, rep.bit_length, prob])
+
+
+def write_entropy_summary_csv(
+    path: str | Path,
+    rows: Sequence[tuple[str, QRNGAnalysis] | EntropySummaryRow],
+) -> None:
+    """Write a summary table comparing experimental and theoretical Shannon entropies."""
+    if not rows:
+        raise ValueError("rows cannot be empty")
+
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(
+            [
+                "label",
+                "bit_width",
+                "num_symbols",
+                "sample_count",
+                "experimental_entropy",
+                "theoretical_entropy",
+                "entropy_deficit",
+            ]
+        )
+        for item in rows:
+            if isinstance(item, EntropySummaryRow):
+                row = item
+            else:
+                label, analysis = item
+                row = EntropySummaryRow(
+                    label=label,
+                    bit_width=analysis.bit_width,
+                    num_symbols=analysis.num_symbols,
+                    sample_count=analysis.sample_count,
+                    experimental_entropy=analysis.experimental_entropy,
+                    theoretical_entropy=analysis.theoretical_entropy,
+                    entropy_deficit=analysis.entropy_deficit,
+                )
+            writer.writerow(
+                [
+                    row.label,
+                    row.bit_width,
+                    row.num_symbols,
+                    row.sample_count,
+                    row.experimental_entropy,
+                    row.theoretical_entropy,
+                    row.entropy_deficit,
+                ]
+            )
+
+
+def read_entropy_summary_csv(path: str | Path) -> list[EntropySummaryRow]:
+    """Read a QRNG entropy comparison summary CSV file."""
+    header, data_rows = _read_non_empty_csv_rows(path)
+    if len(header) != 7:
+        raise ValueError(f"Expected 7 columns in {path}, got {len(header)}")
+
+    rows: list[EntropySummaryRow] = []
+    for row_num, row in enumerate(data_rows, start=2):
+        if len(row) != 7:
+            raise ValueError(
+                f"Row {row_num} in {path} has {len(row)} columns, expected 7"
+            )
+        rows.append(
+            EntropySummaryRow(
+                label=row[0].strip(),
+                bit_width=int(row[1]),
+                num_symbols=int(row[2]),
+                sample_count=int(row[3]),
+                experimental_entropy=float(row[4]),
+                theoretical_entropy=float(row[5]),
+                entropy_deficit=float(row[6]),
+            )
+        )
+    return rows

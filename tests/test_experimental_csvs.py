@@ -14,22 +14,33 @@ try:
 except ImportError:
     sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from examples import birefringence_pipeline, three_basis_tomography, two_basis_tomography
+from examples import (
+    birefringence_pipeline,
+    qrng_entropy,
+    three_basis_tomography,
+    two_basis_tomography,
+)
 from quantum_measurements import (
     BasisProbability,
     bloch_parameters,
     calculate_probabilities,
     combine_reference_power,
     read_bloch_csv,
+    read_entropy_summary_csv,
     read_powers_csv,
     read_probabilities_csv,
+    read_qrng_samples_csv,
     read_voltage_csv,
+    shannon_entropy,
+    symbol_probabilities,
+    theoretical_shannon_entropy,
     wrap_angles_180,
 )
 
 BIREFRINGENCE_VOLTAGES_CSV = REPO_ROOT / "examples" / "data" / "birefringence_voltages.csv"
 TWO_BASIS_VOLTAGES_CSV = REPO_ROOT / "examples" / "data" / "two_basis_hv_da_voltages.csv"
 THREE_BASIS_VOLTAGES_CSV = REPO_ROOT / "examples" / "data" / "three_basis_hv_da_rl_voltages.csv"
+QRNG_DATA_DIR = REPO_ROOT / "examples" / "data" / "qrng"
 
 
 def _legacy_subtract(series: list[list[float]]) -> list[list[float]]:
@@ -399,6 +410,97 @@ class TestExperimentalCSVs(unittest.TestCase):
             birefringence_pipeline.main(["--power", str(p3_pow), "--probability", str(p3_prob)])
             self.assertEqual(len(p3_pow.read_text(encoding="utf-8").splitlines()), 37)
             self.assertEqual(len(p3_prob.read_text(encoding="utf-8").splitlines()), 37)
+
+    def test_qrng_experimental_csvs_and_legacy_regression(self) -> None:
+        self.assertTrue(QRNG_DATA_DIR.is_dir(), f"Missing {QRNG_DATA_DIR}")
+
+        def legacy_read(path: Path) -> list[str]:
+            return path.read_text(encoding="utf-8").strip().removesuffix(",").split(",")
+
+        def legacy_find_probability(arr: list[str]) -> dict[str, float]:
+            counts: dict[str, int] = {}
+            for item in arr:
+                counts[item] = counts.get(item, 0) + 1
+            n = len(arr)
+            return {k: counts[k] / n for k in sorted(counts, key=int)}
+
+        def legacy_log2(num: float) -> float:
+            return 0.0 if num == 0 else math.log2(num)
+
+        def legacy_shannon(probs: dict[str, float]) -> float:
+            return -sum(p * legacy_log2(p) for p in probs.values())
+
+        def legacy_theoretical(n: int) -> float:
+            p = 1 / n
+            return -sum(p * legacy_log2(p) for _ in range(n))
+
+        expected_specs = [
+            ("symbols_0_1_n16.csv", 16, 2),
+            ("symbols_0_1_n256.csv", 256, 2),
+            ("symbols_0_1_n1024.csv", 1024, 2),
+            ("symbols_0_3_n16.csv", 16, 4),
+            ("symbols_0_3_n256.csv", 256, 4),
+            ("symbols_0_3_n1024.csv", 1024, 4),
+            *[(f"bits_m{m}_n1024.csv", 1024, 1 << m) for m in range(1, 9)],
+        ]
+
+        for filename, expected_n, num_symbols in expected_specs:
+            path = QRNG_DATA_DIR / filename
+            self.assertTrue(path.is_file(), f"Missing {path}")
+
+            samples = read_qrng_samples_csv(path)
+            self.assertEqual(len(samples), expected_n)
+
+            full_probs = symbol_probabilities(samples, num_symbols=num_symbols)
+            obs_probs = symbol_probabilities(samples)
+            self.assertEqual(len(full_probs), num_symbols)
+
+            leg_probs = legacy_find_probability(legacy_read(path))
+            self.assertEqual({int(k): v for k, v in leg_probs.items()}, obs_probs)
+            self.assertAlmostEqual(
+                shannon_entropy(full_probs),
+                legacy_shannon(leg_probs),
+                delta=1e-15,
+            )
+            self.assertAlmostEqual(
+                theoretical_shannon_entropy(num_symbols),
+                legacy_theoretical(num_symbols),
+                delta=1e-15,
+            )
+
+            if filename == "bits_m8_n1024.csv":
+                self.assertEqual(len(obs_probs), 248)
+                self.assertEqual(sum(1 for p in full_probs.values() if p == 0.0), 8)
+                self.assertAlmostEqual(
+                    shannon_entropy(full_probs),
+                    shannon_entropy(obs_probs),
+                    delta=1e-15,
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            summary_csv = tmp_path / "qrng_summary.csv"
+            probs_dir = tmp_path / "qrng_probs"
+            qrng_entropy.main(
+                [
+                    "--summary",
+                    str(summary_csv),
+                    "--probabilities-dir",
+                    str(probs_dir),
+                    "--quiet",
+                ]
+            )
+            rows = read_entropy_summary_csv(summary_csv)
+            self.assertEqual(len(rows), 14)
+            self.assertEqual(len(list(probs_dir.glob("*_probabilities.csv"))), 14)
+            m8_rows = [row for row in rows if row.label == "part3_m8_n1024"]
+            self.assertEqual(len(m8_rows), 1)
+            self.assertEqual(m8_rows[0].bit_width, 8)
+            self.assertEqual(m8_rows[0].num_symbols, 256)
+            self.assertEqual(m8_rows[0].sample_count, 1024)
+            self.assertAlmostEqual(m8_rows[0].theoretical_entropy, 8.0, delta=1e-15)
+            m8_probs_csv = probs_dir / "bits_m8_n1024_probabilities.csv"
+            self.assertEqual(len(m8_probs_csv.read_text(encoding="utf-8").splitlines()), 257)
 
 
 if __name__ == "__main__":

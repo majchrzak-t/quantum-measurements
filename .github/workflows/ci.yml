@@ -31,4 +31,4 @@ jobs:
 
       - name: Verify installed package metadata and py.typed marker
         run: |
-          python -c "import importlib.resources, quantum_measurements as qm; assert qm.__version__ == '0.1.0'; assert (importlib.resources.files('quantum_measurements') / 'py.typed').is_file()"
+          python -c "import importlib.resources, quantum_measurements as qm; assert qm.__version__ == '0.2.0'; assert (importlib.resources.files('quantum_measurements') / 'py.typed').is_file()"
